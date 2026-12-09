@@ -14,6 +14,12 @@
         table { border-collapse: collapse; margin-top: 1rem; width: 100%; }
         th, td { border-bottom: 1px solid #e2e8f0; padding: .6rem; text-align: left; }
         #status { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+        .analysis { padding: .75rem; background: #eef4ff; border-left: 4px solid #1d4ed8; border-radius: 6px; }
+        #chartWrap { min-height: 260px; }
+        select { border: 1px solid #cbd5e1; border-radius: 7px; padding: .65rem; }
+        .secondary { background: #475569; }
+        .danger { background: #b91c1c; }
         @media (max-width: 600px) { table { font-size: .85rem; } th, td { padding: .35rem; } }
     </style>
 </head>
@@ -43,12 +49,33 @@
         <button id="load">Cargar contactos</button>
         <div style="overflow-x:auto">
             <table>
-                <thead><tr><th>ID</th><th>Nombre</th><th>Teléfono</th><th>Correo</th><th>Dirección</th></tr></thead>
+                <thead><tr><th>ID</th><th>Nombre</th><th>Teléfono</th><th>Correo</th><th>Dirección</th><th>IA</th></tr></thead>
                 <tbody id="contacts"></tbody>
             </table>
         </div>
     </section>
+    <section>
+        <h2>Característica IA: clasificación contextual</h2>
+        <p>Analiza datos reales de un contacto y guarda una categoría y recomendación vinculada al registro.</p>
+        <div id="aiResult" class="analysis">Selecciona “Analizar” en un contacto.</div>
+    </section>
+    <section>
+        <h2>Característica gráfica: distribución de la agenda</h2>
+        <div class="grid">
+            <div>
+                <label for="filter">Filtro</label>
+                <select id="filter">
+                    <option value="todos">Todos los contactos</option>
+                    <option value="con_correo">Con correo</option>
+                    <option value="sin_correo">Sin correo</option>
+                </select>
+            </div>
+            <div id="chartStatus" role="status">Sin cargar</div>
+        </div>
+        <div id="chartWrap"><canvas id="agendaChart"></canvas></div>
+    </section>
     <section><h2>Estado</h2><div id="status" role="status">Sin autenticar</div></section>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script>
         let accessToken = '';
         const status = document.getElementById('status');
@@ -92,13 +119,100 @@
                         cell.textContent = value;
                         row.appendChild(cell);
                     }
+                    const actionCell = document.createElement('td');
+                    const analyzeButton = document.createElement('button');
+                    analyzeButton.type = 'button';
+                    analyzeButton.textContent = 'Analizar';
+                    analyzeButton.addEventListener('click', () => analizarContacto(contact.id));
+                    actionCell.appendChild(analyzeButton);
+                    row.appendChild(actionCell);
                     tbody.appendChild(row);
                 }
                 status.textContent = `Se cargaron ${data.length} contactos.`;
+                cargarEstadisticas();
             } catch (error) {
                 status.textContent = `Error al cargar contactos: ${error.message}`;
             }
         });
+
+        async function analizarContacto(contactId) {
+            if (!accessToken) { status.textContent = 'Primero inicia sesión.'; return; }
+            const result = document.getElementById('aiResult');
+            result.textContent = 'Procesando datos reales del contacto...';
+            try {
+                const response = await fetch(`/api/contactos/${contactId}/analizar/`, {
+                    method: 'POST',
+                    headers: authorizedHeaders()
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || JSON.stringify(data));
+                result.innerHTML = '';
+                const fields = [
+                    `Contacto #${data.contacto_id}`,
+                    `Categoría: ${data.categoria}`,
+                    `Resumen: ${data.resumen}`,
+                    `Recomendación: ${data.recomendacion}`,
+                    `Proveedor: ${data.proveedor}`
+                ];
+                for (const text of fields) {
+                    const p = document.createElement('p');
+                    p.textContent = text;
+                    result.appendChild(p);
+                }
+                status.textContent = 'Análisis guardado y vinculado al contacto.';
+                cargarEstadisticas();
+            } catch (error) {
+                result.textContent = `Error de IA: ${error.message}`;
+                status.textContent = 'El análisis no pudo completarse.';
+            }
+        }
+
+        let agendaChart;
+        async function cargarEstadisticas() {
+            if (!accessToken) return;
+            const chartStatus = document.getElementById('chartStatus');
+            chartStatus.textContent = 'Cargando datos...';
+            try {
+                const filtro = document.getElementById('filter').value;
+                const response = await fetch(`/api/contactos/estadisticas/?filtro=${encodeURIComponent(filtro)}`, {
+                    headers: authorizedHeaders()
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || JSON.stringify(data));
+
+                const labels = ['Completo', 'Digital', 'Presencial', 'Básico'];
+                const keys = ['completo', 'digital', 'presencial', 'basico'];
+                const values = keys.map((key) => data.categorias[key] || 0);
+                if (agendaChart) agendaChart.destroy();
+                agendaChart = new Chart(document.getElementById('agendaChart'), {
+                    type: 'bar',
+                    data: {
+                        labels,
+                        datasets: [{
+                            label: `Contactos analizados (${data.total} totales)`,
+                            data: values,
+                            backgroundColor: ['#2563eb', '#16a34a', '#f59e0b', '#64748b']
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            tooltip: { enabled: true },
+                            legend: { display: true }
+                        },
+                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+                    }
+                });
+                chartStatus.textContent =
+                    `${data.total} contactos · ${data.contactos_con_correo} con correo · ` +
+                    `${data.contactos_sin_correo} sin correo · ${data.contactos_con_direccion} con dirección`;
+            } catch (error) {
+                chartStatus.textContent = `Error al cargar la gráfica: ${error.message}`;
+            }
+        }
+
+        document.getElementById('filter').addEventListener('change', cargarEstadisticas);
 
         document.getElementById('create-contact').addEventListener('submit', async (event) => {
             event.preventDefault();

@@ -1,0 +1,222 @@
+GUIA DE COMPROBACION - ES04
+PROYECTO: AGENDA
+
+Esta lista permite comprobar las pautas del proyecto. Execute los pasos desde
+la carpeta raiz del repositorio y conserve capturas o respuestas JSON propias.
+
+
+1. PREPARACION
+
+Copie .env.example a .env y configure SECRET_KEY y PostgreSQL.
+Opcionalmente configure GROQ_API_KEY para comprobar Groq Cloud.
+Sin GROQ_API_KEY, el sistema debe usar el modo local reproducible.
+
+Inicie el servidor:
+
+.\.venv\Scripts\python.exe manage.py migrate
+.\.venv\Scripts\python.exe manage.py runserver
+
+
+2. CONTINUIDAD ES03: JWT, CRUD, PERMISOS Y CORS
+
+2.1 Cree o use un usuario Django.
+2.2 Abra http://127.0.0.1:8000/cliente-api/
+2.3 Inicie sesion con el usuario.
+2.4 Compruebe que la interfaz obtiene el JWT.
+2.5 Cree un contacto desde el formulario.
+2.6 Pulse "Cargar contactos" y confirme que aparece el contacto creado.
+
+Pruebas manuales de API:
+
+POST /api/token/
+Body:
+{
+  "username": "USUARIO",
+  "password": "CLAVE"
+}
+
+Debe devolver access y refresh.
+
+GET /api/contactos/
+Header: Authorization: Bearer ACCESS_TOKEN
+
+Debe devolver el listado. Sin el header debe devolver 401.
+
+POST /api/contactos/
+Header: Authorization: Bearer ACCESS_TOKEN
+Body:
+{
+  "nombre": "Contacto Evidencia",
+  "telefono": "+56 9 1111 2222",
+  "correo": "evidencia@example.com",
+  "direccion": "Santiago"
+}
+
+Debe crear el contacto y devolver HTTP 201.
+
+Compruebe tambien editar y eliminar desde el cliente o la API.
+
+Evidencias requeridas:
+- Captura del login exitoso.
+- Captura del contacto creado y cargado.
+- Respuesta HTTP 401 sin JWT.
+- Respuesta HTTP 200 o 201 de CRUD.
+- Captura de ALLOWED_HOSTS y CORS configurados, sin mostrar secretos.
+
+
+3. CARACTERISTICA IA
+
+El servidor debe estar conectado al flujo real de Django y PostgreSQL.
+
+3.1 Abra http://127.0.0.1:8000/cliente-api/
+3.2 Inicie sesion.
+3.3 Cargue los contactos.
+3.4 Pulse "Analizar" en un contacto real.
+3.5 Compruebe que aparece:
+- Contacto ID.
+- Categoria.
+- Resumen.
+- Recomendacion.
+- Proveedor groq o local-fallback.
+
+El endpoint usado es:
+
+POST /api/contactos/<ID>/analizar/
+Header: Authorization: Bearer ACCESS_TOKEN
+
+Respuesta exitosa esperada:
+
+{
+  "contacto_id": 1,
+  "categoria": "completo",
+  "resumen": "...",
+  "recomendacion": "...",
+  "proveedor": "local-fallback",
+  "creado_en": "..."
+}
+
+Caso sin Groq: GROQ_API_KEY vacia y proveedor local-fallback.
+Caso con Groq: GROQ_API_KEY configurada y proveedor groq.
+
+Comando exitoso con PowerShell:
+
+$base="http://127.0.0.1:8000"
+$body=@{username="USUARIO";password="CLAVE"} | ConvertTo-Json
+$tokenResponse=Invoke-RestMethod -Method Post -Uri "$base/api/token/" -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri "$base/api/contactos/1/analizar/" -Headers @{Authorization="Bearer $($tokenResponse.access)"}
+
+Caso de error:
+
+Invoke-RestMethod -Method Post -Uri "$base/api/contactos/999999/analizar/" -Headers @{Authorization="Bearer $($tokenResponse.access)"}
+
+Debe devolver HTTP 404 o 502 segun el tipo de error.
+
+Compruebe la persistencia consultando el contacto o Django admin.
+El registro ContactoAnalisis debe existir y estar vinculado al Contacto.
+
+Evidencias requeridas:
+- Captura del cliente mostrando el estado "Procesando".
+- Captura del resultado guardado.
+- Respuesta JSON exitosa.
+- Respuesta JSON de contacto inexistente.
+- Captura del .env.example mostrando GROQ_API_KEY vacia, sin mostrar clave real.
+- Captura de Django admin o base de datos con el analisis vinculado.
+
+
+4. CARACTERISTICA GRAFICA
+
+4.1 Inicie sesion y cargue contactos.
+4.2 Despliegue la seccion "Caracteristica grafica".
+4.3 Cambie el filtro:
+- Todos los contactos.
+- Con correo.
+- Sin correo.
+4.4 Compruebe que Chart.js cambia las barras segun el filtro.
+4.5 Pase el puntero sobre una barra y compruebe el tooltip.
+4.6 Reduzca el ancho del navegador y confirme que la grafica y el formulario
+    permanecen legibles.
+
+Endpoint usado:
+
+GET /api/contactos/estadisticas/?filtro=todos
+GET /api/contactos/estadisticas/?filtro=con_correo
+GET /api/contactos/estadisticas/?filtro=sin_correo
+Header: Authorization: Bearer ACCESS_TOKEN
+
+Comando PowerShell:
+
+$stats=Invoke-RestMethod -Method Get -Uri "$base/api/contactos/estadisticas/?filtro=todos" -Headers @{Authorization="Bearer $($tokenResponse.access)"}
+$stats
+
+Los datos deben corresponder a contactos reales y a los resultados IA guardados.
+
+Evidencias requeridas:
+- Captura del grafico completo.
+- Capturas de al menos dos filtros.
+- Captura de un tooltip.
+- Captura responsive en celular o ventana estrecha.
+- Respuesta JSON de /estadisticas/.
+
+
+5. SEGURIDAD
+
+Compruebe que:
+- .env existe localmente y no aparece en git.
+- .env.example no contiene secretos reales.
+- GROQ_API_KEY no aparece en plantillas HTML ni JavaScript.
+- Todas las rutas API requieren JWT.
+- CORS no permite orígenes desconocidos.
+- El límite de 10 análisis por hora está activo.
+- Las claves y credenciales no están en el repositorio ni en el video.
+
+Prueba sin JWT:
+
+GET /api/contactos/estadisticas/?filtro=todos
+Sin Authorization debe devolver 401.
+
+
+6. PRUEBAS AUTOMATICAS
+
+Ejecute:
+
+.\.venv\Scripts\python.exe manage.py test Agenda
+
+Debe probar:
+- Analisis real usando datos reales y fallback local.
+- Error ante contacto inexistente.
+- Estadisticas consultadas desde la API.
+
+Registre la salida completa del comando como evidencia.
+
+
+7. RECURSOS DE ENTREGA
+
+Coleccion Postman incluida:
+Agenda/postman_collection.json
+
+Documentacion tecnica:
+README.md
+
+Pruebas manuales adicionales disponibles en:
+Agenda/pruebas_api.sh
+
+
+8. CHECKLIST FINAL
+
+[ ] CRUD REST operativo.
+[ ] JWT obtenido y renovable.
+[ ] Permisos, CORS y hosts configurados.
+[ ] Groq o fallback local operativo.
+[ ] Resultado IA almacenado y vinculado.
+[ ] Manejo de espera y error visible.
+[ ] Limite de uso aplicado.
+[ ] Grafico con datos reales.
+[ ] Filtros y tooltips operativos.
+[ ] Interfaz responsive.
+[ ] Caso exitoso documentado.
+[ ] Caso de error documentado.
+[ ] Capturas propias tomadas.
+[ ] Respuestas JSON propias conservadas.
+[ ] Secretos excluidos del repositorio.
+[ ] README con URLs y ejecucion.
+[ ] Video o presentacion preparada.

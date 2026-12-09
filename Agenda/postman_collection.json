@@ -1,0 +1,48 @@
+{
+  "info": {
+    "name": "Agenda ES04",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Obtener JWT",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Content-Type", "value": "application/json"}],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"USUARIO\",\n  \"password\": \"CLAVE\"\n}"
+        },
+        "url": "{{baseUrl}}/api/token/"
+      }
+    },
+    {
+      "name": "2. Analizar contacto exitoso",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": "{{baseUrl}}/api/contactos/1/analizar/"
+      }
+    },
+    {
+      "name": "3. Error contacto inexistente",
+      "request": {
+        "method": "POST",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": "{{baseUrl}}/api/contactos/999999/analizar/"
+      }
+    },
+    {
+      "name": "4. Estadisticas graficas",
+      "request": {
+        "method": "GET",
+        "header": [{"key": "Authorization", "value": "Bearer {{accessToken}}"}],
+        "url": "{{baseUrl}}/api/contactos/estadisticas/?filtro=todos"
+      }
+    }
+  ],
+  "variable": [
+    {"key": "baseUrl", "value": "http://127.0.0.1:8000"},
+    {"key": "accessToken", "value": ""}
+  ]
+}
