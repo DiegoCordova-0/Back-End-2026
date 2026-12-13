@@ -12,11 +12,11 @@ El flujo parte del cliente autenticado, selecciona un contacto real y llama a
 `POST /api/contactos/<id>/analizar/`. La API protege la clave Groq en el backend:
 
 - Usa Groq Cloud cuando `GROQ_API_KEY` está configurada.
-- Si no existe clave, usa un modo local reproducible que clasifica por datos disponibles.
+- Si no existe clave, responde HTTP 503; no genera un análisis de fallback.
 - Valida categoría y campos antes de guardar.
 - Guarda categoría, resumen y recomendación en `ContactoAnalisis`, vinculados al contacto.
 - Aplica un límite de 10 análisis por usuario/contacto cada hora.
-- Devuelve `502` ante error o respuesta inválida del proveedor.
+- Envía un `User-Agent` identificable y devuelve `502` ante error del proveedor o respuesta inválida.
 
 ### 2. Gráfico dinámico de la agenda
 
@@ -25,6 +25,14 @@ El cliente obtiene datos reales mediante
 Chart.js muestra categorías completas, digitales, presenciales y básicas. Incluye
 tooltips, filtros, estado de carga y manejo de errores. Esta gráfica ayuda a decidir
 qué datos completar y qué contactos priorizar.
+
+### Actualización de actividad
+
+La API registra creación, edición, eliminación y análisis en eventos asociados
+al usuario autenticado. `GET /api/contactos/eventos/?since=<id>` devuelve solo
+los eventos del usuario. Django Channels expone `/ws/agenda/` para pruebas
+locales con JWT; en Vercel el frontend usa el feed REST, ya que las funciones
+serverless no mantienen conexiones WebSocket.
 
 ## Arquitectura
 
@@ -35,13 +43,16 @@ Navegador cliente
   -> POST /api/contactos/{id}/analizar/
        -> Groq Cloud (clave secreta backend)
        -> ContactoAnalisis (PostgreSQL)
+       -> AgendaEvent (PostgreSQL)
   -> GET /api/contactos/estadisticas/
        -> agregaciones Django -> Chart.js
+  -> GET /api/contactos/eventos/ o WS local -> cliente actualiza la lista
 ```
 
 Los límites son responsabilidad del backend y las claves nunca se envían al cliente.
 Las rutas JWT, CRUD y estadísticas requieren autenticación. CORS permite solo los
-orígenes definidos en `CORS_ALLOWED_ORIGINS`.
+orígenes definidos en `CORS_ALLOWED_ORIGINS`. Los eventos también filtran por
+usuario tanto en REST como en WebSocket.
 
 ## Desarrollo local
 
@@ -81,6 +92,9 @@ valores de demostración o nombres:
 - `GROQ_API_URL`
 
 No subir el archivo `.env`, claves Groq ni credenciales de PostgreSQL.
+En Vercel se recomienda configurar `GROQ_MODEL=openai/gpt-oss-20b`; si no se
+define, el código usa `llama-3.1-8b-instant`. Tras cambiar variables de entorno,
+crea un nuevo despliegue. Mantén `GROQ_API_KEY` solo en el backend.
 
 ## Endpoints principales
 
@@ -90,11 +104,13 @@ No subir el archivo `.env`, claves Groq ni credenciales de PostgreSQL.
 - `GET|PUT|PATCH|DELETE /api/contactos/<id>/`: CRUD del contacto.
 - `POST /api/contactos/<id>/analizar/`: IA y resultado almacenado.
 - `GET /api/contactos/estadisticas/?filtro=todos`: estadísticas dinámicas.
+- `GET /api/contactos/eventos/?since=<id>`: feed autenticado por usuario.
+- `WS /ws/agenda/`: eventos en tiempo real para desarrollo local con JWT.
 - `GET /cliente-api/`: flujo end-to-end.
 
 ## Pruebas con curl
 
-Caso exitoso (sin Groq, usa el fallback local):
+Caso de error esperado si falta `GROQ_API_KEY` (HTTP 503):
 
 ```powershell
 curl.exe -X POST "http://127.0.0.1:8000/api/token/" -H "Content-Type: application/json" -d '{\"username\":\"USUARIO\",\"password\":\"CLAVE\"}'
@@ -119,15 +135,24 @@ Ejecutar pruebas automáticas:
 .\.venv\Scripts\python.exe manage.py test Agenda
 ```
 
+La suite contiene 11 pruebas, incluidas las del feed y la autenticación
+WebSocket local.
+
 ## API pública
 
 - Base: `https://back-end-2026.vercel.app/api/`
 - Contactos: `https://back-end-2026.vercel.app/api/contactos/`
 - Cliente: `https://back-end-2026.vercel.app/cliente-api/`
 
+En Vercel, el feed REST es el modo de actividad desplegado. Configura
+`GROQ_API_KEY` y un `GROQ_MODEL` disponible en tu cuenta; el modelo recomendado
+para este despliegue es `openai/gpt-oss-20b`. Los dominios de preview únicos
+pueden responder HTTP 400 si no están incluidos en `ALLOWED_HOSTS`; usa el
+dominio de producción permitido.
+
 En Vercel configurar las variables del entorno, `DEBUG=False`, hosts exactos y orígenes
-CORS exactos. Si el proveedor Groq no está disponible en el despliegue, el modo local
-permite ejecutar y demostrar el flujo completo.
+CORS exactos. Ejecuta `python manage.py migrate` contra la misma base de datos de
+producción antes de probar los endpoints nuevos.
 
 ## Evidencias y uso responsable de IA
 
