@@ -38,6 +38,30 @@ class AgendaAdvancedFeaturesTests(APITestCase):
         self.assertFalse(ContactoAnalisis.objects.filter(contacto=self.contacto).exists())
 
     @patch("Agenda.api.urllib.request.urlopen")
+    def test_analisis_envia_user_agent_identificable_a_groq(self, urlopen):
+        response = urlopen.return_value.__enter__.return_value
+        response.read.return_value = json.dumps({
+            "choices": [{
+                "message": {
+                    "content": json.dumps({
+                        "categoria": "completo",
+                        "resumen": "Perfil completo.",
+                        "recomendacion": "Confirma una fecha de seguimiento.",
+                    }),
+                },
+            }],
+        }).encode("utf-8")
+
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}):
+            _analizar_groq(self.contacto)
+
+        sent_request = urlopen.call_args.args[0]
+        self.assertEqual(
+            sent_request.get_header("User-agent"),
+            "AgendaContactos/1.0",
+        )
+
+    @patch("Agenda.api.urllib.request.urlopen")
     def test_analisis_rechaza_json_que_no_es_un_objeto(self, urlopen):
         response = urlopen.return_value.__enter__.return_value
         response.read.return_value = json.dumps({

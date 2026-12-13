@@ -52,6 +52,7 @@ def _analizar_groq(contacto):
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
+            "User-Agent": "AgendaContactos/1.0",
         },
         method="POST",
     )
