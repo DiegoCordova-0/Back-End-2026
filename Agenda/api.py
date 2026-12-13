@@ -9,8 +9,13 @@ from rest_framework import permissions, routers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
-from .models import Contacto, ContactoAnalisis
+from .models import AgendaEvent, Contacto, ContactoAnalisis
+from .realtime import publish_agenda_event
 from .serializers import ContactoSerializer
+
+
+class GroqNotConfigured(Exception):
+    pass
 
 
 def _limpiar_json(texto):
@@ -20,34 +25,12 @@ def _limpiar_json(texto):
     return json.loads(texto)
 
 
-def _analizar_local(contacto):
-    if contacto.correo and contacto.direccion:
-        categoria = "completo"
-        resumen = "El contacto tiene correo y dirección disponibles."
-        recomendacion = "Mantener el registro actualizado y usarlo para comunicaciones programadas."
-    elif contacto.correo:
-        categoria = "digital"
-        resumen = "El contacto tiene correo, pero no dirección registrada."
-        recomendacion = "Completar la dirección para mejorar la segmentación presencial."
-    elif contacto.direccion:
-        categoria = "presencial"
-        resumen = "El contacto tiene dirección, pero no correo registrado."
-        recomendacion = "Agregar un correo para habilitar seguimiento digital."
-    else:
-        categoria = "basico"
-        resumen = "El contacto solo dispone de datos mínimos."
-        recomendacion = "Completar correo y dirección antes de organizar el seguimiento."
-    return {
-        "categoria": categoria,
-        "resumen": resumen,
-        "recomendacion": recomendacion,
-    }
-
-
 def _analizar_groq(contacto):
     api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
-        return None
+        raise GroqNotConfigured(
+            "El análisis está desactivado porque falta configurar GROQ_API_KEY en el backend."
+        )
 
     prompt = (
         "Analiza este contacto real de una agenda y responde exclusivamente JSON válido "
@@ -76,6 +59,8 @@ def _analizar_groq(contacto):
         body = json.loads(response.read().decode("utf-8"))
     content = body["choices"][0]["message"]["content"]
     result = _limpiar_json(content)
+    if not isinstance(result, dict):
+        raise ValueError("La IA devolvió una respuesta JSON inválida.")
     categoria = result.get("categoria")
     resumen = result.get("resumen")
     recomendacion = result.get("recomendacion")
@@ -91,9 +76,70 @@ def _analizar_groq(contacto):
 
 
 class ContactoViewSet(viewsets.ModelViewSet):
-    queryset = Contacto.objects.all()
+    queryset = Contacto.objects.select_related('analisis')
     serializer_class = ContactoSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def record_event(self, action_name, contact):
+        event = AgendaEvent.objects.create(
+            user=self.request.user,
+            action=action_name,
+            contact_id=contact.id,
+            contact_name=contact.nombre,
+        )
+        publish_agenda_event(event)
+
+    def perform_create(self, serializer):
+        contact = serializer.save()
+        self.record_event('created', contact)
+
+    def perform_update(self, serializer):
+        contact = serializer.save()
+        self.record_event('updated', contact)
+
+    def perform_destroy(self, instance):
+        contact_id = instance.id
+        contact_name = instance.nombre
+        instance.delete()
+        event = AgendaEvent.objects.create(
+            user=self.request.user,
+            action='deleted',
+            contact_id=contact_id,
+            contact_name=contact_name,
+        )
+        publish_agenda_event(event)
+
+    @action(detail=False, methods=['get'], url_path='eventos')
+    def eventos(self, request):
+        since_value = request.query_params.get('since', '0')
+        try:
+            since = int(since_value)
+            if since < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return Response(
+                {'detail': 'El parámetro since debe ser un entero no negativo.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        events = list(
+            AgendaEvent.objects.filter(user=request.user, id__gt=since)
+            .order_by('-id')[:20]
+        )
+        return Response({
+            'connected': True,
+            'latest_id': events[0].id if events else since,
+            'events': [
+                {
+                    'id': event.id,
+                    'action': event.action,
+                    'contact_id': event.contact_id,
+                    'contact_name': event.contact_name,
+                    'created_at': event.created_at,
+                }
+                for event in events
+            ],
+        })
 
     @action(detail=True, methods=['post'])
     def analizar(self, request, pk=None):
@@ -108,9 +154,11 @@ class ContactoViewSet(viewsets.ModelViewSet):
         try:
             resultado = _analizar_groq(contacto)
             proveedor = "groq"
-            if resultado is None:
-                resultado = _analizar_local(contacto)
-                proveedor = "local-fallback"
+        except GroqNotConfigured as error:
+            return Response(
+                {"detail": str(error)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, KeyError, ValueError, json.JSONDecodeError) as error:
             return Response(
                 {
@@ -130,7 +178,15 @@ class ContactoViewSet(viewsets.ModelViewSet):
             },
         )
         cache.set(limit_key, cache.get(limit_key, 0) + 1, timeout=3600)
-        return Response({
+        event = AgendaEvent.objects.create(
+            user=request.user,
+            action='ai_analyzed',
+            contact_id=contacto.id,
+            contact_name=contacto.nombre,
+        )
+        publish_agenda_event(event)
+        response_data = ContactoSerializer(contacto).data
+        response_data.update({
             "contacto_id": contacto.pk,
             "categoria": analysis.categoria,
             "resumen": analysis.resumen,
@@ -138,6 +194,7 @@ class ContactoViewSet(viewsets.ModelViewSet):
             "proveedor": analysis.proveedor,
             "creado_en": analysis.creado_en,
         })
+        return Response(response_data)
 
     @action(detail=False, methods=['get'])
     def estadisticas(self, request):
